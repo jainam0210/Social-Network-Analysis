@@ -30,6 +30,61 @@ for d in [PLOT_DIR, ANALYSIS_DIR, DATA_DIR]: os.makedirs(d, exist_ok=True)
 for d in ['bfs', 'dfs', 'ufa_rank', 'ufa_size']: os.makedirs(os.path.join(PLOT_DIR, d), exist_ok=True)
 
 # =====================================================
+# PLOTTING HELPERS (presentation only; no analytical logic)
+# =====================================================
+ALGO_LABELS = {'bfs': 'BFS', 'dfs': 'DFS', 'ufa_rank': 'Union-Find (union by rank)', 'ufa_size': 'Union-Find (union by size)'}
+ALGO_COLORS = {'bfs': '#1f77b4', 'dfs': '#ff7f0e', 'ufa_rank': '#2ca02c', 'ufa_size': '#d62728'}
+
+def plot_complexity_grid(algo, stats):
+    """Analysis B figure: runtime of one algorithm against four graph-size measures (2x2 grid)."""
+    metrics = [('V', 'Nodes (V)'), ('E', 'Edges (E)'), ('VE', 'V + E'), ('VxE', 'V × E')]
+    fig, axs = plt.subplots(2, 2, figsize=(12, 9))
+    fig.suptitle(f'{ALGO_LABELS[algo]}: runtime vs graph size\n'
+                 '(one run per cumulative graph built from 1 to 10 ego-network files)', fontsize=14)
+    y_vals = [s[algo] * 1000 for s in stats]  # seconds -> milliseconds for readability
+    for idx, (key, label) in enumerate(metrics):
+        ax = axs[idx // 2, idx % 2]
+        xy = sorted(zip([s[key] for s in stats], y_vals))
+        ax.plot([p[0] for p in xy], [p[1] for p in xy], 'o-', color=ALGO_COLORS[algo], linewidth=2, markersize=6)
+        ax.set_title(f'Runtime vs {label}')
+        ax.set_xlabel(label)
+        ax.set_ylabel('Runtime (ms)')
+        ax.grid(True, linestyle='--', alpha=0.5)
+    fig.tight_layout(rect=[0, 0.02, 1, 0.94])
+    fig.savefig(os.path.join(PLOT_DIR, algo, 'B_Complexity_Grid.png'), dpi=150)
+    plt.close(fig)
+
+def plot_order_invariance(algo, t_normal, t_shuffled):
+    """Analysis C figure: mean runtime with original vs shuffled input order."""
+    what = 'edge list' if algo.startswith('ufa') else 'adjacency lists'
+    vals = [t_normal * 1000, t_shuffled * 1000]
+    fig, ax = plt.subplots(figsize=(6, 4.5))
+    bars = ax.bar([f'Original {what}', f'Shuffled {what}'], vals, color=[ALGO_COLORS[algo], '#9e9e9e'], width=0.55)
+    ax.bar_label(bars, labels=[f'{v:.2f} ms' for v in vals], padding=3)
+    ax.set_ylabel('Mean runtime over 10 runs (ms)')
+    ax.set_ylim(0, max(vals) * 1.2)
+    ax.set_title(f'{ALGO_LABELS[algo]}: input-order invariance\n(full graph, 10 files; |difference| = {abs(vals[0] - vals[1]):.2f} ms)')
+    ax.grid(True, axis='y', linestyle='--', alpha=0.5)
+    fig.tight_layout()
+    fig.savefig(os.path.join(PLOT_DIR, algo, 'C_Order_Invariance.png'), dpi=150)
+    plt.close(fig)
+
+def replot_from_saved_results():
+    """Redraw the Analysis B and C figures from the CSVs already in results/analysis/ without re-running any timing.
+    Note: the CSVs store rounded times (B: 4 decimals, C: 5 decimals)."""
+    with open(os.path.join(ANALYSIS_DIR, 'B_Complexity.csv')) as f:
+        rows = list(csv.DictReader(f))
+    stats = [{'V': int(r['V']), 'E': int(r['E']), 'VE': int(r['V']) + int(r['E']), 'VxE': int(r['V']) * int(r['E']),
+              'bfs': float(r['BFS(s)']), 'dfs': float(r['DFS(s)']),
+              'ufa_rank': float(r['UFA Rank(s)']), 'ufa_size': float(r['UFA Size(s)'])} for r in rows]
+    for algo in ['bfs', 'dfs', 'ufa_rank', 'ufa_size']:
+        plot_complexity_grid(algo, stats)
+    with open(os.path.join(ANALYSIS_DIR, 'C_Order.csv')) as f:
+        for r in csv.DictReader(f):
+            plot_order_invariance(r['Algorithm'].lower(), float(r['Normal(s)']), float(r['Shuffled(s)']))
+    print(f"  > Redrew B/C plots from saved CSVs into {PLOT_DIR}")
+
+# =====================================================
 # METRIC FUNCTIONS FOR SPECIAL INSIGHTS INTO THE GRAPH
 # =====================================================
 
@@ -230,22 +285,8 @@ def run_analysis_B():
         
         stats.append({'V': V, 'E': E, 'VE': V+E, 'VxE': V*E, **times})
 
-    metrics = [('V', 'Nodes'), ('E', 'Edges'), ('VE', 'V + E'), ('VxE', 'V * E')]
     for algo in ['bfs', 'dfs', 'ufa_rank', 'ufa_size']:
-        fig, axs = plt.subplots(2, 2, figsize=(14, 10))
-        fig.suptitle(f'{algo.upper()} Time Complexity', fontsize=16)
-        y_vals = [s[algo] for s in stats]
-        
-        for idx, (key, label) in enumerate(metrics):
-            ax = axs[idx//2, idx%2]
-            x_vals = [s[key] for s in stats]
-            xy = sorted(zip(x_vals, y_vals))
-            ax.plot([p[0] for p in xy], [p[1] for p in xy], 'o-')
-            ax.set_title(f'Time vs {label}'); ax.grid(True)
-            
-        plt.tight_layout(rect=[0, 0.03, 1, 0.95])
-        plt.savefig(os.path.join(PLOT_DIR, algo, 'B_Complexity_Grid.png'))
-        plt.close()
+        plot_complexity_grid(algo, stats)
 
     with open(os.path.join(ANALYSIS_DIR, 'B_Complexity.csv'), 'w', newline='') as f:
         writer = csv.writer(f)
@@ -315,11 +356,7 @@ def run_analysis_C():
         results[name] = (t_n, t_s)
 
     for algo, (n, s) in results.items():
-        plt.figure(figsize=(5, 4))
-        plt.bar(['Normal', 'Shuffled'], [n, s], color=['#1f77b4', '#ff7f0e'])
-        plt.title(f'{algo.upper()} Order Invariance')
-        plt.savefig(os.path.join(PLOT_DIR, algo, 'C_Order_Invariance.png'))
-        plt.close()
+        plot_order_invariance(algo, n, s)
 
     with open(os.path.join(ANALYSIS_DIR, 'C_Order.csv'), 'w', newline='') as f:
         writer = csv.writer(f)
@@ -468,7 +505,11 @@ def run_full_connectivity_analysis():
     print(f"  > Saved detailed report to {report_path}")
 
 if __name__ == "__main__":
-    run_analysis_A()
-    run_analysis_B()
-    run_analysis_C()
-    run_full_connectivity_analysis()
+    if '--replot' in sys.argv:
+        # Presentation only: rebuild figures from existing CSVs, no experiments are re-run
+        replot_from_saved_results()
+    else:
+        run_analysis_A()
+        run_analysis_B()
+        run_analysis_C()
+        run_full_connectivity_analysis()

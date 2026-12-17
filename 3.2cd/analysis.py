@@ -293,27 +293,28 @@ def run_community_size_comparison():
     lv_x, lv_y = get_size_distribution(lv_sizes) if lv_sizes else ([], [])
     ld_x, ld_y = get_size_distribution(ld_sizes) if ld_sizes else ([], [])
 
-    # 6. Plot on the same graph
-    plt.figure(figsize=(10, 6))
+    # 6. Plot on the same graph (markers only: distinct sizes are not a continuous series)
+    fig, ax = plt.subplots(figsize=(10, 6))
+    for x, y, marker, name, sizes in [(gn_x, gn_y, 'o', 'Girvan-Newman', gn_sizes),
+                                      (lv_x, lv_y, 's', 'Louvain', lv_sizes),
+                                      (ld_x, ld_y, '^', 'Leiden', ld_sizes)]:
+        if x:
+            ax.scatter(x, y, marker=marker, s=60, alpha=0.75, edgecolors='black', linewidths=0.5,
+                       label=f'{name} ({len(sizes)} communities, largest = {max(sizes)} nodes)')
 
-    if gn_x:
-        plt.plot(gn_x, gn_y, marker='o', label='Girvan-Newman')
-    if lv_x:
-        plt.plot(lv_x, lv_y, marker='s', label='Louvain')
-    if ld_x:
-        plt.plot(ld_x, ld_y, marker='^', label='Leiden')
-
-    plt.xlabel("Community Size (number of nodes)")
-    plt.ylabel("Number of Communities")
-    plt.title("Community Size Distribution Comparison\n(Girvan-Newman vs Louvain vs Leiden)")
-    plt.grid(True, linestyle='--', alpha=0.5)
-    plt.legend()
-    plt.tight_layout()
+    ax.set_xscale('log')
+    ax.set_xlabel("Community size (number of nodes, log scale)")
+    ax.set_ylabel("Number of communities of that size")
+    ax.set_title(f"Community Size Distribution: Girvan-Newman vs Louvain vs Leiden\n"
+                 f"Ego network 0 ({G.number_of_nodes()} nodes, {G.number_of_edges()} edges)")
+    ax.grid(True, linestyle='--', alpha=0.5)
+    ax.legend()
+    fig.tight_layout()
 
     # Save the figure to results directory
     file_name = os.path.join(RESULTS_DIR, "community_size_distribution.png")
-    plt.savefig(file_name)
-    plt.close()
+    fig.savefig(file_name, dpi=150)
+    plt.close(fig)
     print(f"Graph successfully saved as {file_name}")
 
 
@@ -338,18 +339,30 @@ def girvan_result(G, num_communities=5, max_iterations=20):
     return mapping
 
 
-def draw_graph_vis(G, mapping, ax, title):
-    """Plot communities with different colors."""
-    pos = nx.spring_layout(G, seed=42)  # stable layout
+TOP_K_COMMUNITIES = 10  # communities beyond the 10 largest are drawn in grey
 
-    comm_ids = sorted(set(mapping.values()))
-    cmap = plt.cm.get_cmap("tab20", len(comm_ids))
-    node_colors = [cmap(mapping[n]) for n in G.nodes()]
 
-    nx.draw_networkx_nodes(G, pos, node_size=40, node_color=node_colors, ax=ax)
-    nx.draw_networkx_edges(G, pos, alpha=0.3, width=0.5, ax=ax)
+def draw_graph_vis(G, mapping, ax, title, pos=None):
+    """Plot communities with different colors.
 
-    ax.set_title(title)
+    Community labels returned by the algorithms are arbitrary IDs, so they are re-indexed by size:
+    the TOP_K_COMMUNITIES largest communities get distinct colours, the rest share a light grey.
+    """
+    if pos is None:
+        pos = nx.spring_layout(G, seed=42)  # stable layout
+
+    sizes = Counter(mapping[n] for n in G.nodes())
+    ranked = [c for c, _ in sizes.most_common()]
+    palette = plt.cm.tab10.colors
+    color_of = {c: (palette[i] if i < TOP_K_COMMUNITIES else (0.82, 0.82, 0.82)) for i, c in enumerate(ranked)}
+    node_colors = [color_of[mapping[n]] for n in G.nodes()]
+
+    nx.draw_networkx_edges(G, pos, alpha=0.08, width=0.4, edge_color='#555555', ax=ax)
+    nx.draw_networkx_nodes(G, pos, node_size=28, node_color=node_colors, linewidths=0.2,
+                           edgecolors='white', ax=ax)
+
+    largest_share = 100 * sizes[ranked[0]] / G.number_of_nodes()
+    ax.set_title(f"{title}\n{len(sizes)} communities · largest holds {largest_share:.0f}% of nodes", fontsize=12)
     ax.axis("off")
 
 
@@ -376,19 +389,23 @@ def run_visual_structure_analysis():
     ld_comm = leiden_algorithm(G)
 
     # Plot side-by-side comparison
-    fig, axs = plt.subplots(1, 3, figsize=(18, 6))
-    fig.suptitle("Community Structure Visualization", fontsize=16)
+    fig, axs = plt.subplots(1, 3, figsize=(18, 6.5))
+    fig.suptitle(f"Community Structure Visualization: ego network 0 "
+                 f"({G.number_of_nodes()} nodes, {G.number_of_edges()} edges; shared spring layout, seed 42)\n"
+                 f"Colours = {TOP_K_COMMUNITIES} largest communities per algorithm; grey = all smaller communities",
+                 fontsize=14)
 
-    draw_graph_vis(G, gn_comm,  axs[0], "Girvan–Newman")
-    draw_graph_vis(G, lv_comm,  axs[1], "Louvain")
-    draw_graph_vis(G, ld_comm,  axs[2], "Leiden")
+    pos = nx.spring_layout(G, seed=42)  # one layout for all panels so they are directly comparable
+    draw_graph_vis(G, gn_comm,  axs[0], "Girvan–Newman", pos)
+    draw_graph_vis(G, lv_comm,  axs[1], "Louvain", pos)
+    draw_graph_vis(G, ld_comm,  axs[2], "Leiden", pos)
 
-    plt.tight_layout()
-    
+    fig.tight_layout()
+
     # Save the figure to results directory
     file_name = os.path.join(RESULTS_DIR, "community_structure_visualisation.png")
-    plt.savefig(file_name)
-    plt.close()
+    fig.savefig(file_name, dpi=150)
+    plt.close(fig)
     print(f"Graph successfully saved as {file_name}")
 
 
